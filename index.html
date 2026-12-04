@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#CFC6B1">
+  <title>Work Tracker — Light PWA</title>
+
+  <!-- PWA Manifest & Icons -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+
+  <!-- iOS PWA Support -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Work Tracker">
+
+  <!-- External Stylesheet -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="pwa-viewport">
+    <div class="pwa-shell" role="application" aria-label="Work Tracker">
+
+      <!-- List View -->
+      <section id="list-view" class="view active" aria-label="All notes">
+        <header class="app-bar">
+          <h1 class="app-title">Work Tracker</h1>
+        </header>
+
+        <div class="search-wrap">
+          <div class="search-field">
+            <span class="search-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </span>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="Search notes"
+              aria-label="Search notes"
+              autocomplete="off"
+            >
+            <button id="search-clear" class="search-clear" type="button" aria-label="Clear search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <main class="notes-scroll">
+          <div id="notes-list" class="notes-list"></div>
+          <div id="empty-state" class="empty-state" hidden>
+            <div class="empty-icon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+            </div>
+            <h2 id="empty-title" class="empty-title">Notes empty</h2>
+            <p id="empty-desc" class="empty-desc">Tap the + button below to write your first note.</p>
+          </div>
+        </main>
+
+        <button id="new-note-btn" class="fab" type="button" aria-label="New note">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+      </section>
+
+      <!-- Editor View -->
+      <section id="editor-view" class="view" aria-label="Note editor">
+        <header class="editor-bar">
+          <button id="back-btn" class="icon-btn" type="button" aria-label="Back to notes">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <div class="app-bar-actions">
+            <button id="delete-btn" class="icon-btn danger" type="button" aria-label="Delete note">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+              </svg>
+            </button>
+            <button id="done-btn" class="btn btn-primary" type="button">Done</button>
+          </div>
+        </header>
+
+        <div id="editor-meta" class="editor-meta"></div>
+
+        <div class="editor-body">
+          <input
+            id="note-title"
+            class="editor-title"
+            type="text"
+            placeholder="Title"
+            aria-label="Note title"
+          >
+          <textarea
+            id="note-content"
+            class="editor-content"
+            placeholder="Start writing..."
+            aria-label="Note content"
+          ></textarea>
+          <div class="checklist-section" aria-label="Checklist">
+            <div id="checklist-items" class="checklist-items"></div>
+            <button id="add-checklist-btn" class="checklist-add-btn" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              Add checklist item
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Delete Confirmation Modal -->
+      <div id="delete-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+        <div class="modal">
+          <h2 id="delete-modal-title" class="modal-title">Delete note?</h2>
+          <p class="modal-desc">This note will be permanently removed.</p>
+          <div class="modal-actions">
+            <button id="cancel-delete-btn" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="confirm-delete-btn" class="btn btn-danger" type="button">Delete</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Application Logic & Service Worker Registration -->
+  <script src="app.js"></script>
+</body>
+</html>
