@@ -101,7 +101,23 @@
           </div>
         </header>
 
-        <div id="editor-meta" class="editor-meta"></div>
+        <div class="editor-meta-bar">
+          <div id="editor-meta" class="editor-meta"></div>
+          <div id="priority-picker" class="priority-picker" role="radiogroup" aria-label="Note priority">
+            <button type="button" class="priority-option active" data-priority="none" role="radio" aria-checked="true">
+              <span class="priority-dot priority-dot-none" aria-hidden="true"></span>
+              None
+            </button>
+            <button type="button" class="priority-option" data-priority="medium" role="radio" aria-checked="false">
+              <span class="priority-dot priority-dot-medium" aria-hidden="true"></span>
+              Medium
+            </button>
+            <button type="button" class="priority-option" data-priority="high" role="radio" aria-checked="false">
+              <span class="priority-dot priority-dot-high" aria-hidden="true"></span>
+              High
+            </button>
+          </div>
+        </div>
 
         <div class="editor-body">
           <input

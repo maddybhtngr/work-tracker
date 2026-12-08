@@ -15,6 +15,18 @@
   --danger: #B91C1C;
   --danger-ink: #FFFFFF;
   --danger-soft: rgba(185, 28, 28, 0.1);
+  --priority-medium-bg: #FBE8D0;
+  --priority-medium-bg-hover: #F7DCBA;
+  --priority-medium-border: #E2AF72;
+  --priority-medium-border-hover: #D49952;
+  --priority-medium-dot: #D97706;
+  --priority-medium-ink: #92400E;
+  --priority-high-bg: #FCE2E2;
+  --priority-high-bg-hover: #F8D0D0;
+  --priority-high-border: #DF9696;
+  --priority-high-border-hover: #CE7A7A;
+  --priority-high-dot: #DC2626;
+  --priority-high-ink: #991B1B;
   --radius: 14px;
   --radius-sm: 10px;
   --shadow-sm: 0 1px 2px rgba(43, 40, 34, 0.06);
@@ -297,10 +309,13 @@ html, body {
   padding: var(--space-4);
   cursor: pointer;
   box-shadow: var(--shadow-sm);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .note-card:hover {
@@ -315,6 +330,51 @@ html, body {
 .note-card:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+.note-card[data-priority="medium"] {
+  background: var(--priority-medium-bg);
+  border-color: var(--priority-medium-border);
+}
+
+.note-card[data-priority="medium"]:hover {
+  background: var(--priority-medium-bg-hover);
+  border-color: var(--priority-medium-border-hover);
+}
+
+.note-card[data-priority="high"] {
+  background: var(--priority-high-bg);
+  border-color: var(--priority-high-border);
+}
+
+.note-card[data-priority="high"]:hover {
+  background: var(--priority-high-bg-hover);
+  border-color: var(--priority-high-border-hover);
+}
+
+.note-card.dragging {
+  position: fixed;
+  z-index: 30;
+  margin: 0;
+  cursor: grabbing;
+  touch-action: none;
+  box-shadow: 0 14px 28px rgba(43, 40, 34, 0.22), 0 4px 10px rgba(43, 40, 34, 0.12);
+  opacity: 0.96;
+  transition: box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.note-card-placeholder {
+  width: 100%;
+  border-radius: var(--radius);
+  border: 1.5px dashed var(--border);
+  background: rgba(235, 226, 204, 0.4);
+  flex-shrink: 0;
+}
+
+body.is-dragging-card {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
 }
 
 .note-card-title {
@@ -344,10 +404,46 @@ html, body {
   word-break: break-word;
 }
 
+.note-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
 .note-card-date {
   font-size: 12px;
   color: var(--muted);
-  margin-top: 2px;
+}
+
+.note-card-priority {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.note-card-priority.medium {
+  color: var(--priority-medium-ink);
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.note-card-priority.high {
+  color: var(--priority-high-ink);
+  background: rgba(220, 38, 38, 0.12);
+}
+
+.note-card-priority::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* Empty State */
@@ -433,11 +529,89 @@ html, body {
   flex-shrink: 0;
 }
 
+.editor-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
+  flex-shrink: 0;
+}
+
 .editor-meta {
   font-size: 12px;
   color: var(--muted);
-  padding: var(--space-3) var(--space-4) 0;
+}
+
+.priority-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--surface-container);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.priority-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.priority-option:hover {
+  color: var(--ink);
+}
+
+.priority-option:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.priority-option.active {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.priority-option.active[data-priority="medium"] {
+  background: var(--priority-medium-bg);
+  color: var(--priority-medium-ink);
+}
+
+.priority-option.active[data-priority="high"] {
+  background: var(--priority-high-bg);
+  color: var(--priority-high-ink);
+}
+
+.priority-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
+}
+
+.priority-dot-none {
+  background: var(--border);
+}
+
+.priority-dot-medium {
+  background: var(--priority-medium-dot);
+}
+
+.priority-dot-high {
+  background: var(--priority-high-dot);
 }
 
 .editor-body {
