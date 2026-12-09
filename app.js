@@ -635,6 +635,9 @@ if ('serviceWorker' in navigator) {
     setPriorityUI(note.priority);
     renderChecklist(note);
     showView('editor');
+    if (window.location.hash !== '#editor') {
+      history.pushState({ view: 'editor', noteId: id }, '', '#editor');
+    }
     if (isNew) {
       noteTitleInput.focus();
     }
@@ -655,7 +658,7 @@ if ('serviceWorker' in navigator) {
     }
   }
 
-  function closeEditor() {
+  function closeEditor(fromHistory = false) {
     if (activeNoteId) {
       const note = notes.find((n) => n.id === activeNoteId);
       const hasChecklistText =
@@ -675,8 +678,13 @@ if ('serviceWorker' in navigator) {
       }
     }
     activeNoteId = null;
+    closeDeleteModal();
     renderList();
     showView('list');
+
+    if (!fromHistory && window.location.hash === '#editor') {
+      history.back();
+    }
   }
 
   function openDeleteModal() {
@@ -697,6 +705,10 @@ if ('serviceWorker' in navigator) {
     closeDeleteModal();
     renderList();
     showView('list');
+
+    if (window.location.hash === '#editor') {
+      history.back();
+    }
   }
 
   // Event listeners
@@ -715,8 +727,8 @@ if ('serviceWorker' in navigator) {
   });
 
   newNoteBtn.addEventListener('click', createNewNote);
-  backBtn.addEventListener('click', closeEditor);
-  doneBtn.addEventListener('click', closeEditor);
+  backBtn.addEventListener('click', () => closeEditor(false));
+  doneBtn.addEventListener('click', () => closeEditor(false));
 
   noteTitleInput.addEventListener('input', persistActiveNote);
   noteContentInput.addEventListener('input', persistActiveNote);
@@ -739,6 +751,24 @@ if ('serviceWorker' in navigator) {
       closeDeleteModal();
     }
   });
+
+  window.addEventListener('popstate', () => {
+    if (editorView.classList.contains('active')) {
+      closeEditor(true);
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (editorView.classList.contains('active')) {
+      closeEditor(true);
+    }
+  });
+
+  if (window.location.hash === '#editor') {
+    history.replaceState({ view: 'list' }, '', window.location.pathname + window.location.search);
+  } else {
+    history.replaceState({ view: 'list' }, '', window.location.href);
+  }
 
   // Initial render
   renderList();
