@@ -17,22 +17,24 @@ if ('serviceWorker' in navigator) {
 // 2. Work Tracker Notes Application
 (function () {
   const STORAGE_KEY = 'light_notes_pwa_v1';
-  const PRIORITIES = ['none', 'medium', 'high'];
+  const PRIORITIES = ['none', 'medium', 'high', 'dynamic'];
   const PRIORITY_LABELS = {
     none: 'None',
     medium: 'Medium',
-    high: 'High'
+    high: 'High',
+    dynamic: 'Dynamic',
+    overdue: 'Overdue'
+  };
+  const PRIORITY_TIERS = {
+    overdue: 4,
+    high: 3,
+    medium: 2,
+    none: 1
   };
   const LONG_PRESS_MS = 380;
   const MOVE_CANCEL_PX = 8;
   const AUTO_SCROLL_ZONE = 48;
   const AUTO_SCROLL_MAX_SPEED = 10;
-
-  let notes = loadNotes();
-  let activeNoteId = null;
-  let searchQuery = '';
-  let activeDrag = null;
-  let suppressNextClick = false;
 
   const listView = document.getElementById('list-view');
   const editorView = document.getElementById('editor-view');
@@ -53,6 +55,8 @@ if ('serviceWorker' in navigator) {
   const priorityButtons = Array.from(
     priorityPicker.querySelectorAll('.priority-option')
   );
+  const dynamicDeadlineWrap = document.getElementById('dynamic-deadline-wrap');
+  const completionInput = document.getElementById('completion-input');
   const noteTitleInput = document.getElementById('note-title');
   const noteContentInput = document.getElementById('note-content');
   const checklistItemsEl = document.getElementById('checklist-items');
@@ -66,6 +70,80 @@ if ('serviceWorker' in navigator) {
     return PRIORITIES.includes(value) ? value : 'none';
   }
 
+  function toDatetimeLocalString(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    return (
+      d.getFullYear() +
+      '-' +
+      pad(d.getMonth() + 1) +
+      '-' +
+      pad(d.getDate()) +
+      'T' +
+      pad(d.getHours()) +
+      ':' +
+      pad(d.getMinutes())
+    );
+  }
+
+  function formatDeadline(ts, isOverdue) {
+    const d = new Date(ts);
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+
+    const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (sameDay) {
+      return isOverdue ? 'Overdue (' + timeStr + ')' : 'Due ' + timeStr;
+    }
+    const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return isOverdue
+      ? 'Overdue (' + dateStr + ', ' + timeStr + ')'
+      : 'Due ' + dateStr + ', ' + timeStr;
+  }
+
+  function getEffectivePriority(note) {
+    if (!note) return 'none';
+    if (note.priority !== 'dynamic') return normalizePriority(note.priority);
+    if (!note.completionAt) return 'none';
+    const now = Date.now();
+    if (now >= note.completionAt) return 'overdue';
+    const start = note.dynamicStartAt || note.createdAt || now;
+    if (note.completionAt <= start) return 'overdue';
+    const segment = (note.completionAt - start) / 3;
+    if (now < start + segment) return 'none';
+    if (now < start + segment * 2) return 'medium';
+    return 'high';
+  }
+
+  function compareNotesByPriorityAndOrder(a, b) {
+    const tierA = PRIORITY_TIERS[getEffectivePriority(a)] || 1;
+    const tierB = PRIORITY_TIERS[getEffectivePriority(b)] || 1;
+    if (tierA !== tierB) {
+      return tierB - tierA;
+    }
+    const orderA = typeof a.order === 'number' ? a.order : 0;
+    const orderB = typeof b.order === 'number' ? b.order : 0;
+    if (orderA !== orderB) {
+      return orderA - orderB;
+    }
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  }
+
+  function sortNotesByPriority() {
+    notes.sort(compareNotesByPriorityAndOrder);
+    syncNoteOrder();
+  }
+
+  let notes = loadNotes();
+  let activeNoteId = null;
+  let searchQuery = '';
+  let activeDrag = null;
+  let suppressNextClick = false;
+
   function loadNotes() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -73,20 +151,14 @@ if ('serviceWorker' in navigator) {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
 
-      const hasMissingOrder = parsed.some(
-        (n) => typeof n.order !== 'number' || !Number.isFinite(n.order)
-      );
       const normalized = parsed.map((n) => ({
         ...n,
-        priority: normalizePriority(n.priority)
+        priority: normalizePriority(n.priority),
+        completionAt: typeof n.completionAt === 'number' ? n.completionAt : null,
+        dynamicStartAt: typeof n.dynamicStartAt === 'number' ? n.dynamicStartAt : null
       }));
 
-      if (hasMissingOrder) {
-        normalized.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      } else {
-        normalized.sort((a, b) => a.order - b.order);
-      }
-
+      normalized.sort(compareNotesByPriorityAndOrder);
       normalized.forEach((n, idx) => {
         n.order = idx;
       });
@@ -142,12 +214,47 @@ if ('serviceWorker' in navigator) {
     );
   }
 
-  function applyReorderedIds(orderedVisibleIds) {
+  function applyReorderedIds(orderedVisibleIds, movedNoteId) {
     const visibleSet = new Set(orderedVisibleIds);
     const noteById = new Map(notes.map((n) => [n.id, n]));
     const reorderedVisible = orderedVisibleIds
       .map((id) => noteById.get(id))
       .filter(Boolean);
+
+    if (movedNoteId) {
+      const movedNote = noteById.get(movedNoteId);
+      if (movedNote) {
+        const idx = reorderedVisible.indexOf(movedNote);
+        const prevNote = idx > 0 ? reorderedVisible[idx - 1] : null;
+        const nextNote =
+          idx < reorderedVisible.length - 1 ? reorderedVisible[idx + 1] : null;
+        const prevTier = prevNote ? getEffectivePriority(prevNote) : null;
+        const nextTier = nextNote ? getEffectivePriority(nextNote) : null;
+        const currentTier = getEffectivePriority(movedNote);
+
+        let targetTier = null;
+        if (prevTier && nextTier && prevTier === nextTier) {
+          targetTier = prevTier;
+        } else if (!prevTier && nextTier) {
+          targetTier = nextTier;
+        } else if (prevTier && !nextTier) {
+          targetTier = prevTier;
+        } else if (prevTier && nextTier && prevTier !== nextTier) {
+          if (currentTier === prevTier || currentTier === nextTier) {
+            targetTier = currentTier;
+          } else {
+            targetTier = nextTier === 'overdue' ? prevTier : nextTier;
+          }
+        }
+
+        if (targetTier && targetTier !== currentTier) {
+          movedNote.priority = targetTier === 'overdue' ? 'high' : targetTier;
+          movedNote.completionAt = null;
+          movedNote.dynamicStartAt = null;
+          movedNote.updatedAt = Date.now();
+        }
+      }
+    }
 
     let cursor = 0;
     notes = notes.map((n) => (visibleSet.has(n.id) ? reorderedVisible[cursor++] : n));
@@ -163,7 +270,7 @@ if ('serviceWorker' in navigator) {
 
     const [moved] = ids.splice(fromIdx, 1);
     ids.splice(toIdx, 0, moved);
-    applyReorderedIds(ids);
+    applyReorderedIds(ids, noteId);
     renderList();
 
     const movedEl = notesListEl.querySelector(
@@ -307,7 +414,9 @@ if ('serviceWorker' in navigator) {
       const orderedIds = Array.from(
         notesListEl.querySelectorAll('.note-card')
       ).map((el) => el.dataset.noteId);
-      applyReorderedIds(orderedIds);
+      const movedNoteId = drag.card.dataset.noteId;
+      applyReorderedIds(orderedIds, movedNoteId);
+      renderList();
 
       suppressNextClick = true;
       setTimeout(() => {
@@ -408,13 +517,13 @@ if ('serviceWorker' in navigator) {
     emptyStateEl.hidden = true;
 
     filtered.forEach((note) => {
-      const priority = normalizePriority(note.priority);
+      const effectivePriority = getEffectivePriority(note);
       const card = document.createElement('div');
       card.setAttribute('role', 'button');
       card.tabIndex = 0;
       card.className = 'note-card';
       card.dataset.noteId = note.id;
-      card.dataset.priority = priority;
+      card.dataset.priority = effectivePriority;
 
       card.addEventListener('click', () => {
         if (suppressNextClick) return;
@@ -465,15 +574,31 @@ if ('serviceWorker' in navigator) {
       const footerEl = document.createElement('div');
       footerEl.className = 'note-card-footer';
 
+      const footerLeft = document.createElement('div');
+      footerLeft.className = 'note-card-footer-left';
+
       const dateEl = document.createElement('span');
       dateEl.className = 'note-card-date';
       dateEl.textContent = formatTimestamp(note.updatedAt);
-      footerEl.appendChild(dateEl);
+      footerLeft.appendChild(dateEl);
 
-      if (priority !== 'none') {
+      if (note.priority === 'dynamic' && note.completionAt) {
+        const deadlineEl = document.createElement('span');
+        deadlineEl.className =
+          'note-card-deadline' + (effectivePriority === 'overdue' ? ' overdue' : '');
+        deadlineEl.textContent = formatDeadline(
+          note.completionAt,
+          effectivePriority === 'overdue'
+        );
+        footerLeft.appendChild(deadlineEl);
+      }
+
+      footerEl.appendChild(footerLeft);
+
+      if (effectivePriority !== 'none') {
         const priorityEl = document.createElement('span');
-        priorityEl.className = 'note-card-priority ' + priority;
-        priorityEl.textContent = PRIORITY_LABELS[priority];
+        priorityEl.className = 'note-card-priority ' + effectivePriority;
+        priorityEl.textContent = PRIORITY_LABELS[effectivePriority];
         footerEl.appendChild(priorityEl);
       }
 
@@ -495,22 +620,30 @@ if ('serviceWorker' in navigator) {
       content: '',
       checklist: [],
       priority: 'none',
+      completionAt: null,
+      dynamicStartAt: null,
       order: 0,
       createdAt: now,
       updatedAt: now
     };
     notes.unshift(note);
-    syncNoteOrder();
+    sortNotesByPriority();
     openNote(note.id, true);
   }
 
-  function setPriorityUI(priority) {
+  function setPriorityUI(priority, completionAt) {
     const normalized = normalizePriority(priority);
     priorityButtons.forEach((btn) => {
       const isSelected = btn.dataset.priority === normalized;
       btn.classList.toggle('active', isSelected);
       btn.setAttribute('aria-checked', String(isSelected));
     });
+    if (normalized === 'dynamic') {
+      dynamicDeadlineWrap.hidden = false;
+      completionInput.value = toDatetimeLocalString(completionAt);
+    } else {
+      dynamicDeadlineWrap.hidden = true;
+    }
   }
 
   function setActiveNotePriority(priority) {
@@ -520,9 +653,19 @@ if ('serviceWorker' in navigator) {
     const nextPriority = normalizePriority(priority);
     if (normalizePriority(note.priority) !== nextPriority) {
       note.priority = nextPriority;
+      if (nextPriority === 'dynamic') {
+        if (!note.completionAt || note.completionAt <= Date.now()) {
+          note.completionAt = Date.now() + 2 * 60 * 60 * 1000;
+        }
+        note.dynamicStartAt = Date.now();
+      } else {
+        note.completionAt = null;
+        note.dynamicStartAt = null;
+      }
       touchActiveNote(note);
+      sortNotesByPriority();
     }
-    setPriorityUI(nextPriority);
+    setPriorityUI(nextPriority, note.completionAt);
   }
 
   function touchActiveNote(note) {
@@ -632,7 +775,7 @@ if ('serviceWorker' in navigator) {
     noteTitleInput.value = note.title;
     noteContentInput.value = note.content;
     editorMeta.textContent = formatFullTimestamp(note.updatedAt);
-    setPriorityUI(note.priority);
+    setPriorityUI(note.priority, note.completionAt);
     renderChecklist(note);
     showView('editor');
     if (window.location.hash !== '#editor') {
@@ -675,6 +818,7 @@ if ('serviceWorker' in navigator) {
         syncNoteOrder();
       } else {
         persistActiveNote();
+        sortNotesByPriority();
       }
     }
     activeNoteId = null;
@@ -738,6 +882,44 @@ if ('serviceWorker' in navigator) {
       setActiveNotePriority(btn.dataset.priority);
     });
   });
+
+  function onCompletionChange() {
+    if (!activeNoteId) return;
+    const note = notes.find((n) => n.id === activeNoteId);
+    if (!note || note.priority !== 'dynamic') return;
+
+    const val = completionInput.value;
+    if (!val) return;
+    const parsed = new Date(val).getTime();
+    if (!isNaN(parsed)) {
+      note.completionAt = parsed;
+      if (!note.dynamicStartAt) {
+        note.dynamicStartAt = Date.now();
+      }
+      touchActiveNote(note);
+      sortNotesByPriority();
+    }
+  }
+
+  completionInput.addEventListener('change', onCompletionChange);
+  completionInput.addEventListener('input', onCompletionChange);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      sortNotesByPriority();
+      renderList();
+    }
+  });
+
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      const hasDynamic = notes.some((n) => n.priority === 'dynamic');
+      if (hasDynamic && !activeDrag && !activeNoteId) {
+        sortNotesByPriority();
+        renderList();
+      }
+    }
+  }, 60000);
 
   deleteBtn.addEventListener('click', openDeleteModal);
   cancelDeleteBtn.addEventListener('click', closeDeleteModal);
