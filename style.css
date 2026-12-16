@@ -27,6 +27,11 @@
   --priority-high-border-hover: #CE7A7A;
   --priority-high-dot: #DC2626;
   --priority-high-ink: #991B1B;
+  --priority-dynamic-bg: #E0E7FF;
+  --priority-dynamic-bg-hover: #D0DBFF;
+  --priority-dynamic-border: #A5B4FC;
+  --priority-dynamic-dot: #4F46E5;
+  --priority-dynamic-ink: #3730A3;
   --radius: 14px;
   --radius-sm: 10px;
   --shadow-sm: 0 1px 2px rgba(43, 40, 34, 0.06);
@@ -358,6 +363,16 @@ html, body {
   border-color: var(--priority-high-border-hover);
 }
 
+.note-card[data-priority="overdue"] {
+  background: var(--priority-high-bg);
+  border-color: var(--danger);
+  border-width: 1.5px;
+}
+
+.note-card[data-priority="overdue"]:hover {
+  background: var(--priority-high-bg-hover);
+}
+
 .note-card.dragging {
   position: fixed;
   z-index: 30;
@@ -418,9 +433,32 @@ body.is-dragging-card {
   margin-top: 2px;
 }
 
+.note-card-footer-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .note-card-date {
   font-size: 12px;
   color: var(--muted);
+}
+
+.note-card-deadline {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(94, 89, 78, 0.1);
+  padding: 1px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.note-card-deadline.overdue {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .note-card-priority {
@@ -442,6 +480,11 @@ body.is-dragging-card {
 .note-card-priority.high {
   color: var(--priority-high-ink);
   background: rgba(220, 38, 38, 0.12);
+}
+
+.note-card-priority.overdue {
+  color: var(--danger-ink);
+  background: var(--danger);
 }
 
 .note-card-priority::before {
@@ -602,6 +645,11 @@ body.is-dragging-card {
   color: var(--priority-high-ink);
 }
 
+.priority-option.active[data-priority="dynamic"] {
+  background: var(--priority-dynamic-bg);
+  color: var(--priority-dynamic-ink);
+}
+
 .priority-dot {
   width: 7px;
   height: 7px;
@@ -619,6 +667,39 @@ body.is-dragging-card {
 
 .priority-dot-high {
   background: var(--priority-high-dot);
+}
+
+.priority-dot-dynamic {
+  background: var(--priority-dynamic-dot);
+}
+
+.dynamic-deadline-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding-top: var(--space-1);
+}
+
+.deadline-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.deadline-input {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-container);
+  color: var(--ink);
+}
+
+.deadline-input:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
 }
 
 .editor-body {
