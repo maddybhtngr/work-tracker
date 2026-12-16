@@ -72,13 +72,13 @@ html, body {
 .pwa-shell {
   width: 100%;
   max-width: 430px;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
   background: var(--surface);
   display: flex;
   flex-direction: column;
   position: relative;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 
 @media (min-width: 520px) {
@@ -87,12 +87,18 @@ html, body {
     align-items: flex-start;
   }
   .pwa-shell {
-    min-height: calc(100vh - 48px);
+    height: calc(100vh - 48px);
+    height: calc(100dvh - 48px);
     max-height: 860px;
     border: 1px solid var(--border);
     border-radius: 28px;
     box-shadow: var(--shadow-frame);
     overflow: hidden;
+  }
+  .fab {
+    position: absolute;
+    right: var(--space-4);
+    bottom: var(--space-4);
   }
 }
 
@@ -488,9 +494,10 @@ body.is-dragging-card {
 
 /* Floating Action Button */
 .fab {
-  position: absolute;
+  position: fixed;
   right: var(--space-4);
   bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  z-index: 10;
   width: 56px;
   height: 56px;
   border-radius: 16px;
