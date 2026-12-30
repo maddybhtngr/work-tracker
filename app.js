@@ -35,6 +35,9 @@ if ('serviceWorker' in navigator) {
   const MOVE_CANCEL_PX = 8;
   const AUTO_SCROLL_ZONE = 48;
   const AUTO_SCROLL_MAX_SPEED = 10;
+  const SWIPE_ACTION_WIDTH = 80;
+  const SWIPE_EDGE_GUARD_PX = 24;
+  const UNDO_TIMEOUT_MS = 5000;
 
   const listView = document.getElementById('list-view');
   const editorView = document.getElementById('editor-view');
@@ -61,6 +64,11 @@ if ('serviceWorker' in navigator) {
   const noteContentInput = document.getElementById('note-content');
   const checklistItemsEl = document.getElementById('checklist-items');
   const addChecklistBtn = document.getElementById('add-checklist-btn');
+  const editorBodyEl = document.querySelector('.editor-body');
+
+  const undoToast = document.getElementById('undo-toast');
+  const undoTextEl = document.getElementById('undo-text');
+  const undoBtn = document.getElementById('undo-btn');
 
   const deleteModal = document.getElementById('delete-modal');
   const cancelDeleteBtn = document.getElementById('cancel-delete-btn');
@@ -143,6 +151,30 @@ if ('serviceWorker' in navigator) {
   let searchQuery = '';
   let activeDrag = null;
   let suppressNextClick = false;
+  let openSwipeRow = null;
+  let swipeActive = false;
+  let pendingUndo = null;
+
+  function suppressClickBriefly() {
+    suppressNextClick = true;
+    setTimeout(() => {
+      suppressNextClick = false;
+    }, 50);
+  }
+
+  // Returns how far to scroll a container while a finger drags near its top or bottom edge
+  function getAutoScrollDelta(containerEl, pointerY) {
+    const rect = containerEl.getBoundingClientRect();
+    if (pointerY < rect.top + AUTO_SCROLL_ZONE) {
+      const ratio = (rect.top + AUTO_SCROLL_ZONE - pointerY) / AUTO_SCROLL_ZONE;
+      return -Math.ceil(Math.min(1, ratio) * AUTO_SCROLL_MAX_SPEED);
+    }
+    if (pointerY > rect.bottom - AUTO_SCROLL_ZONE) {
+      const ratio = (pointerY - (rect.bottom - AUTO_SCROLL_ZONE)) / AUTO_SCROLL_ZONE;
+      return Math.ceil(Math.min(1, ratio) * AUTO_SCROLL_MAX_SPEED);
+    }
+    return 0;
+  }
 
   function loadNotes() {
     try {
@@ -282,12 +314,12 @@ if ('serviceWorker' in navigator) {
   function updateDragPosition() {
     if (!activeDrag) return;
     const dy = activeDrag.currentY - activeDrag.startY;
-    activeDrag.card.style.transform =
+    activeDrag.row.style.transform =
       'translate3d(0, ' + dy + 'px, 0) scale(1.02)';
 
     const dragCenterY = activeDrag.rect.top + dy + activeDrag.rect.height / 2;
     const siblings = Array.from(
-      notesListEl.querySelectorAll('.note-card:not(.dragging)')
+      notesListEl.querySelectorAll('.note-row:not(.dragging)')
     );
     let insertBeforeEl = null;
 
@@ -311,20 +343,7 @@ if ('serviceWorker' in navigator) {
 
   function stepAutoScroll() {
     if (!activeDrag) return;
-    const scrollRect = notesScrollEl.getBoundingClientRect();
-    let scrollDelta = 0;
-
-    if (activeDrag.currentY < scrollRect.top + AUTO_SCROLL_ZONE) {
-      const ratio =
-        (scrollRect.top + AUTO_SCROLL_ZONE - activeDrag.currentY) /
-        AUTO_SCROLL_ZONE;
-      scrollDelta = -Math.ceil(Math.min(1, ratio) * AUTO_SCROLL_MAX_SPEED);
-    } else if (activeDrag.currentY > scrollRect.bottom - AUTO_SCROLL_ZONE) {
-      const ratio =
-        (activeDrag.currentY - (scrollRect.bottom - AUTO_SCROLL_ZONE)) /
-        AUTO_SCROLL_ZONE;
-      scrollDelta = Math.ceil(Math.min(1, ratio) * AUTO_SCROLL_MAX_SPEED);
-    }
+    const scrollDelta = getAutoScrollDelta(notesScrollEl, activeDrag.currentY);
 
     if (scrollDelta !== 0) {
       const prevTop = notesScrollEl.scrollTop;
@@ -337,8 +356,39 @@ if ('serviceWorker' in navigator) {
     activeDrag.rafId = requestAnimationFrame(stepAutoScroll);
   }
 
-  function attachLongPressDrag(card) {
+  // Swipe-to-delete helpers
+  function setCardOffset(row, offset, animate) {
+    const card = row.querySelector('.note-card');
+    if (!card) return;
+    card.style.transition = animate ? '' : 'none';
+    card.style.transform = offset ? 'translate3d(' + offset + 'px, 0, 0)' : '';
+    if (offset !== 0) {
+      row.classList.add('swiping');
+    } else if (animate) {
+      // Keep the delete button visible until the card has slid back over it
+      setTimeout(() => {
+        if (!card.style.transform) row.classList.remove('swiping');
+      }, 160);
+    } else {
+      row.classList.remove('swiping');
+    }
+  }
+
+  function closeOpenSwipe(animate = true) {
+    if (!openSwipeRow) return;
+    const row = openSwipeRow;
+    openSwipeRow = null;
+    row.classList.remove('swipe-open');
+    setCardOffset(row, 0, animate);
+  }
+
+  function attachCardGestures(row, card) {
     let pressTimer = null;
+    let startX = 0;
+    let startY = 0;
+    let lastY = 0;
+    let pointerId = null;
+    let swipe = null;
 
     function cancelPendingPress() {
       if (pressTimer !== null) {
@@ -350,19 +400,71 @@ if ('serviceWorker' in navigator) {
       window.removeEventListener('pointercancel', cancelPendingPress);
     }
 
-    let startX = 0;
-    let startY = 0;
-    let lastY = 0;
-    let pointerId = null;
-
     function onPendingMove(e) {
       if (e.pointerId !== pointerId) return;
       lastY = e.clientY;
-      if (
-        Math.hypot(e.clientX - startX, e.clientY - startY) > MOVE_CANCEL_PX
-      ) {
-        cancelPendingPress();
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) <= MOVE_CANCEL_PX) return;
+
+      // Moved too far for a long-press: either start a sideways swipe or let the list scroll
+      cancelPendingPress();
+      const isOpen = openSwipeRow === row;
+      const isHorizontal = Math.abs(dx) > Math.abs(dy);
+      // Swipes from the screen edges belong to Android's back gesture
+      const nearEdge =
+        startX < SWIPE_EDGE_GUARD_PX ||
+        startX > window.innerWidth - SWIPE_EDGE_GUARD_PX;
+      if (isHorizontal && !nearEdge && (dx < 0 || isOpen)) {
+        beginSwipe(e);
       }
+    }
+
+    function beginSwipe(e) {
+      if (openSwipeRow && openSwipeRow !== row) closeOpenSwipe();
+      const baseOffset = openSwipeRow === row ? -SWIPE_ACTION_WIDTH : 0;
+      swipe = { baseOffset, offset: baseOffset };
+      swipeActive = true;
+
+      window.addEventListener('pointermove', onSwipeMove);
+      window.addEventListener('pointerup', finishSwipe);
+      window.addEventListener('pointercancel', finishSwipe);
+      onSwipeMove(e);
+    }
+
+    function onSwipeMove(e) {
+      if (!swipe || e.pointerId !== pointerId) return;
+      let next = swipe.baseOffset + (e.clientX - startX);
+      if (next > 0) next = 0;
+      if (next < -SWIPE_ACTION_WIDTH) {
+        // Resist pulling further than the delete button
+        next = -SWIPE_ACTION_WIDTH + (next + SWIPE_ACTION_WIDTH) * 0.3;
+      }
+      swipe.offset = next;
+      setCardOffset(row, next, false);
+    }
+
+    function finishSwipe(e) {
+      if (!swipe || (e && e.pointerId !== pointerId)) return;
+      window.removeEventListener('pointermove', onSwipeMove);
+      window.removeEventListener('pointerup', finishSwipe);
+      window.removeEventListener('pointercancel', finishSwipe);
+
+      const shouldOpen =
+        e.type !== 'pointercancel' && swipe.offset < -SWIPE_ACTION_WIDTH / 2;
+      swipe = null;
+      swipeActive = false;
+
+      if (shouldOpen) {
+        openSwipeRow = row;
+        row.classList.add('swipe-open');
+        setCardOffset(row, -SWIPE_ACTION_WIDTH, true);
+      } else {
+        if (openSwipeRow === row) openSwipeRow = null;
+        row.classList.remove('swipe-open');
+        setCardOffset(row, 0, true);
+      }
+      suppressClickBriefly();
     }
 
     function onDragMove(e) {
@@ -402,14 +504,14 @@ if ('serviceWorker' in navigator) {
 
       document.body.classList.remove('is-dragging-card');
 
-      notesListEl.insertBefore(drag.card, drag.placeholder);
+      notesListEl.insertBefore(drag.row, drag.placeholder);
       drag.placeholder.remove();
 
-      drag.card.classList.remove('dragging');
-      drag.card.style.top = '';
-      drag.card.style.left = '';
-      drag.card.style.width = '';
-      drag.card.style.transform = '';
+      drag.row.classList.remove('dragging');
+      drag.row.style.top = '';
+      drag.row.style.left = '';
+      drag.row.style.width = '';
+      drag.row.style.transform = '';
 
       const orderedIds = Array.from(
         notesListEl.querySelectorAll('.note-card')
@@ -418,15 +520,13 @@ if ('serviceWorker' in navigator) {
       applyReorderedIds(orderedIds, movedNoteId);
       renderList();
 
-      suppressNextClick = true;
-      setTimeout(() => {
-        suppressNextClick = false;
-      }, 50);
+      suppressClickBriefly();
     }
 
     function beginDrag() {
       cancelPendingPress();
-      if (activeDrag || !card.isConnected) return;
+      if (activeDrag || swipe || !row.isConnected) return;
+      closeOpenSwipe(false);
 
       if (typeof navigator.vibrate === 'function') {
         try {
@@ -436,20 +536,21 @@ if ('serviceWorker' in navigator) {
         }
       }
 
-      const rect = card.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
       const placeholder = document.createElement('div');
       placeholder.className = 'note-card-placeholder';
       placeholder.style.height = rect.height + 'px';
-      notesListEl.insertBefore(placeholder, card);
+      notesListEl.insertBefore(placeholder, row);
 
-      card.classList.add('dragging');
-      card.style.top = rect.top + 'px';
-      card.style.left = rect.left + 'px';
-      card.style.width = rect.width + 'px';
+      row.classList.add('dragging');
+      row.style.top = rect.top + 'px';
+      row.style.left = rect.left + 'px';
+      row.style.width = rect.width + 'px';
 
       document.body.classList.add('is-dragging-card');
 
       activeDrag = {
+        row,
         card,
         placeholder,
         rect,
@@ -470,7 +571,7 @@ if ('serviceWorker' in navigator) {
     }
 
     card.addEventListener('pointerdown', (e) => {
-      if (!e.isPrimary || activeDrag) return;
+      if (!e.isPrimary || activeDrag || swipe) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       startX = e.clientX;
@@ -484,6 +585,39 @@ if ('serviceWorker' in navigator) {
 
       pressTimer = setTimeout(beginDrag, LONG_PRESS_MS);
     });
+  }
+
+  // Delete from the list with a short Undo window
+  function hideUndoToast() {
+    if (pendingUndo) clearTimeout(pendingUndo.timer);
+    pendingUndo = null;
+    undoToast.classList.remove('visible');
+  }
+
+  function showUndoToast(note, index) {
+    if (pendingUndo) clearTimeout(pendingUndo.timer);
+    pendingUndo = { note, index, timer: setTimeout(hideUndoToast, UNDO_TIMEOUT_MS) };
+    const title = (note.title || '').trim();
+    undoTextEl.textContent = title ? 'Deleted "' + title + '"' : 'Note deleted';
+    undoToast.classList.add('visible');
+  }
+
+  function deleteNoteWithUndo(noteId) {
+    const index = notes.findIndex((n) => n.id === noteId);
+    if (index === -1) return;
+    const [removed] = notes.splice(index, 1);
+    syncNoteOrder();
+    renderList();
+    showUndoToast(removed, index);
+  }
+
+  function undoLastDelete() {
+    if (!pendingUndo) return;
+    const { note, index } = pendingUndo;
+    hideUndoToast();
+    notes.splice(Math.min(index, notes.length), 0, note);
+    sortNotesByPriority();
+    renderList();
   }
 
   function renderList() {
@@ -500,6 +634,7 @@ if ('serviceWorker' in navigator) {
       return inTitle || inContent || inChecklist;
     });
 
+    openSwipeRow = null;
     notesListEl.innerHTML = '';
 
     if (filtered.length === 0) {
@@ -518,6 +653,24 @@ if ('serviceWorker' in navigator) {
 
     filtered.forEach((note) => {
       const effectivePriority = getEffectivePriority(note);
+
+      const row = document.createElement('div');
+      row.className = 'note-row';
+      row.dataset.noteId = note.id;
+
+      const deleteAction = document.createElement('button');
+      deleteAction.type = 'button';
+      deleteAction.className = 'note-swipe-action';
+      deleteAction.tabIndex = -1;
+      deleteAction.setAttribute('aria-label', 'Delete note');
+      deleteAction.innerHTML =
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>';
+      deleteAction.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteNoteWithUndo(note.id);
+      });
+      row.appendChild(deleteAction);
+
       const card = document.createElement('div');
       card.setAttribute('role', 'button');
       card.tabIndex = 0;
@@ -527,6 +680,10 @@ if ('serviceWorker' in navigator) {
 
       card.addEventListener('click', () => {
         if (suppressNextClick) return;
+        if (openSwipeRow === row) {
+          closeOpenSwipe();
+          return;
+        }
         openNote(note.id);
       });
 
@@ -547,7 +704,7 @@ if ('serviceWorker' in navigator) {
         }
       });
 
-      attachLongPressDrag(card);
+      attachCardGestures(row, card);
 
       const titleEl = document.createElement('h2');
       titleEl.className =
@@ -603,7 +760,8 @@ if ('serviceWorker' in navigator) {
       }
 
       card.appendChild(footerEl);
-      notesListEl.appendChild(card);
+      row.appendChild(card);
+      notesListEl.appendChild(row);
     });
   }
 
@@ -674,6 +832,139 @@ if ('serviceWorker' in navigator) {
     saveNotes();
   }
 
+  function moveChecklistItem(note, itemId, delta) {
+    const from = note.checklist.findIndex((c) => c.id === itemId);
+    const to = from + delta;
+    if (from === -1 || to < 0 || to >= note.checklist.length) return;
+    const [moved] = note.checklist.splice(from, 1);
+    note.checklist.splice(to, 0, moved);
+    touchActiveNote(note);
+    renderChecklist(note);
+    const handle = checklistItemsEl.querySelector(
+      '.checklist-row[data-item-id="' + itemId + '"] .checklist-handle'
+    );
+    if (handle) handle.focus();
+  }
+
+  // Drag a checklist row by its grip handle. The drag starts on press (no long-press),
+  // because holding a text field on Android selects its text instead.
+  function attachChecklistDrag(handle, row, note) {
+    let drag = null;
+
+    function updatePosition() {
+      const dy = drag.currentY - drag.startY;
+      row.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
+
+      const centerY = drag.rect.top + dy + drag.rect.height / 2;
+      const siblings = Array.from(
+        checklistItemsEl.querySelectorAll('.checklist-row:not(.dragging)')
+      );
+      const insertBeforeEl =
+        siblings.find((sib) => {
+          const r = sib.getBoundingClientRect();
+          return centerY < r.top + r.height / 2;
+        }) || null;
+
+      if (insertBeforeEl) {
+        if (drag.placeholder.nextElementSibling !== insertBeforeEl) {
+          checklistItemsEl.insertBefore(drag.placeholder, insertBeforeEl);
+        }
+      } else if (drag.placeholder.nextElementSibling !== null) {
+        checklistItemsEl.appendChild(drag.placeholder);
+      }
+    }
+
+    function stepScroll() {
+      if (!drag) return;
+      const delta = getAutoScrollDelta(editorBodyEl, drag.currentY);
+      if (delta !== 0) {
+        const prevTop = editorBodyEl.scrollTop;
+        editorBodyEl.scrollTop += delta;
+        if (editorBodyEl.scrollTop !== prevTop) updatePosition();
+      }
+      drag.rafId = requestAnimationFrame(stepScroll);
+    }
+
+    function finish(e) {
+      if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+      const current = drag;
+      drag = null;
+      cancelAnimationFrame(current.rafId);
+      document.body.classList.remove('is-dragging-card');
+
+      checklistItemsEl.insertBefore(row, current.placeholder);
+      current.placeholder.remove();
+      row.classList.remove('dragging');
+      row.style.top = '';
+      row.style.left = '';
+      row.style.width = '';
+      row.style.transform = '';
+
+      const orderedIds = Array.from(
+        checklistItemsEl.querySelectorAll('.checklist-row')
+      ).map((el) => el.dataset.itemId);
+      const byId = new Map(note.checklist.map((c) => [c.id, c]));
+      const reordered = orderedIds.map((id) => byId.get(id)).filter(Boolean);
+      const changed = reordered.some((c, i) => c !== note.checklist[i]);
+      if (changed && reordered.length === note.checklist.length) {
+        note.checklist = reordered;
+        touchActiveNote(note);
+      }
+      renderChecklist(note);
+    }
+
+    handle.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || drag) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+
+      const rect = row.getBoundingClientRect();
+      const placeholder = document.createElement('div');
+      placeholder.className = 'checklist-row-placeholder';
+      placeholder.style.height = rect.height + 'px';
+      checklistItemsEl.insertBefore(placeholder, row);
+
+      row.classList.add('dragging');
+      row.style.top = rect.top + 'px';
+      row.style.left = rect.left + 'px';
+      row.style.width = rect.width + 'px';
+      document.body.classList.add('is-dragging-card');
+
+      drag = {
+        placeholder,
+        rect,
+        startY: e.clientY,
+        currentY: e.clientY,
+        pointerId: e.pointerId,
+        rafId: null
+      };
+      try {
+        handle.setPointerCapture(e.pointerId);
+      } catch (err) {
+        // Capture is best-effort
+      }
+      if (typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(10);
+        } catch (err) {
+          // Ignore vibration restrictions
+        }
+      }
+      drag.rafId = requestAnimationFrame(stepScroll);
+    });
+
+    handle.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      drag.currentY = e.clientY;
+      updatePosition();
+    });
+
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('lostpointercapture', finish);
+    handle.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
   function renderChecklist(note, focusId) {
     if (!Array.isArray(note.checklist)) note.checklist = [];
     checklistItemsEl.innerHTML = '';
@@ -681,6 +972,21 @@ if ('serviceWorker' in navigator) {
     note.checklist.forEach((item) => {
       const row = document.createElement('div');
       row.className = 'checklist-row';
+      row.dataset.itemId = item.id;
+
+      const handle = document.createElement('button');
+      handle.type = 'button';
+      handle.className = 'checklist-handle';
+      handle.setAttribute('aria-label', 'Reorder item (use arrow keys)');
+      handle.innerHTML =
+        '<svg width="14" height="18" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"></circle><circle cx="7" cy="3" r="1.4"></circle><circle cx="3" cy="8" r="1.4"></circle><circle cx="7" cy="8" r="1.4"></circle><circle cx="3" cy="13" r="1.4"></circle><circle cx="7" cy="13" r="1.4"></circle></svg>';
+      handle.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          moveChecklistItem(note, item.id, e.key === 'ArrowUp' ? -1 : 1);
+        }
+      });
+      attachChecklistDrag(handle, row, note);
 
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -728,6 +1034,7 @@ if ('serviceWorker' in navigator) {
         renderChecklist(note);
       });
 
+      row.appendChild(handle);
       row.appendChild(checkbox);
       row.appendChild(textInput);
       row.appendChild(removeBtn);
@@ -772,6 +1079,7 @@ if ('serviceWorker' in navigator) {
     if (!Array.isArray(note.checklist)) note.checklist = [];
     note.priority = normalizePriority(note.priority);
     activeNoteId = id;
+    hideUndoToast();
     noteTitleInput.value = note.title;
     noteContentInput.value = note.content;
     editorMeta.textContent = formatFullTimestamp(note.updatedAt);
@@ -914,12 +1222,30 @@ if ('serviceWorker' in navigator) {
   setInterval(() => {
     if (document.visibilityState === 'visible') {
       const hasDynamic = notes.some((n) => n.priority === 'dynamic');
-      if (hasDynamic && !activeDrag && !activeNoteId) {
+      if (hasDynamic && !activeDrag && !activeNoteId && !swipeActive && !openSwipeRow) {
         sortNotesByPriority();
         renderList();
       }
     }
   }, 60000);
+
+  undoBtn.addEventListener('click', undoLastDelete);
+
+  // Close an open swipe when tapping anywhere else or scrolling the list
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (openSwipeRow && !openSwipeRow.contains(e.target)) closeOpenSwipe();
+    },
+    true
+  );
+  notesScrollEl.addEventListener(
+    'scroll',
+    () => {
+      if (openSwipeRow && !swipeActive) closeOpenSwipe();
+    },
+    { passive: true }
+  );
 
   deleteBtn.addEventListener('click', openDeleteModal);
   cancelDeleteBtn.addEventListener('click', closeDeleteModal);

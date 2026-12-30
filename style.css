@@ -310,7 +310,46 @@ html, body {
   gap: var(--space-3);
 }
 
+/* Each list item: the card slides left over a delete button */
+.note-row {
+  position: relative;
+  border-radius: var(--radius);
+  overflow: hidden;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.note-swipe-action {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 72px;
+  border: none;
+  border-radius: var(--radius);
+  background: var(--danger);
+  color: var(--danger-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.note-row.swiping .note-swipe-action,
+.note-row.swipe-open .note-swipe-action {
+  opacity: 1;
+}
+
+.note-row.swipe-open .note-swipe-action {
+  pointer-events: auto;
+}
+
 .note-card {
+  position: relative;
+  z-index: 1;
+  touch-action: pan-y;
   width: 100%;
   text-align: left;
   font: inherit;
@@ -373,15 +412,20 @@ html, body {
   background: var(--priority-high-bg-hover);
 }
 
-.note-card.dragging {
+.note-row.dragging {
   position: fixed;
   z-index: 30;
   margin: 0;
+  overflow: visible;
   cursor: grabbing;
   touch-action: none;
   box-shadow: 0 14px 28px rgba(43, 40, 34, 0.22), 0 4px 10px rgba(43, 40, 34, 0.12);
   opacity: 0.96;
   transition: box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.note-row.dragging .note-card {
+  touch-action: none;
 }
 
 .note-card-placeholder {
@@ -769,6 +813,47 @@ body.is-dragging-card {
   padding: 4px 0;
 }
 
+.checklist-row.dragging {
+  position: fixed;
+  z-index: 30;
+  margin: 0;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 22px rgba(43, 40, 34, 0.2), 0 3px 8px rgba(43, 40, 34, 0.1);
+}
+
+.checklist-row-placeholder {
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border);
+  background: rgba(235, 226, 204, 0.4);
+}
+
+.checklist-handle {
+  width: 24px;
+  height: 32px;
+  margin-left: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.checklist-handle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.checklist-row.dragging .checklist-handle {
+  cursor: grabbing;
+}
+
 .checklist-checkbox {
   appearance: none;
   -webkit-appearance: none;
@@ -916,4 +1001,59 @@ body.is-dragging-card {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* Undo bar after a swipe delete */
+.undo-toast {
+  position: absolute;
+  left: var(--space-4);
+  right: 88px;
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--brand);
+  color: var(--brand-ink);
+  box-shadow: var(--shadow-fab);
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.undo-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.undo-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-btn {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--brand-ink);
+  cursor: pointer;
+}
+
+.undo-btn:hover,
+.undo-btn:focus-visible {
+  background: rgba(235, 226, 204, 0.16);
 }
