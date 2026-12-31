@@ -1005,7 +1005,8 @@ body.is-dragging-card {
 
 /* Undo bar after a swipe delete */
 .undo-toast {
-  position: absolute;
+  /* Fixed to the screen like the + button, so it never sits below the visible area */
+  position: fixed;
   left: var(--space-4);
   right: 88px;
   bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
@@ -1056,4 +1057,13 @@ body.is-dragging-card {
 .undo-btn:hover,
 .undo-btn:focus-visible {
   background: rgba(235, 226, 204, 0.16);
+}
+
+/* In the framed desktop view, keep the Undo bar inside the frame.
+   This comes after .undo-toast so it wins over the phone rule. */
+@media (min-width: 520px) {
+  .undo-toast {
+    position: absolute;
+    bottom: var(--space-4);
+  }
 }

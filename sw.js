@@ -1,5 +1,5 @@
 // sw.js — Service Worker for Work Tracker PWA
-const CACHE_NAME = 'work-tracker-v6';
+const CACHE_NAME = 'work-tracker-v7';
 
 // Static assets forming the PWA application shell
 const ASSETS_TO_CACHE = [
